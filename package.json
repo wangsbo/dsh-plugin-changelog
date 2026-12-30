@@ -49,8 +49,7 @@
     "docs/screenshots"
   ],
   "scripts": {
-    "check": "node --check index.js && node --check client.js",
-    "release": "node scripts/release.mjs"
+    "check": "node --check index.js && node --check client.js"
   },
   "dsh": {
     "bundle": {

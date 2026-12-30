@@ -90,15 +90,9 @@ node "$PNPM" publish --access public --no-git-checks
 ## 6. 一键脚本（登录之后）
 
 登录完 npm 并建好 GitHub 仓库后，也可以直接让我代跑 push 与 publish。
-## 0.1.1 与免重复授权的发布流程（2026-12-30）
+## 0.1.1 与发布状态（2026-12-30）
 
-- `dsh-plugin-changelog@0.1.1`（多镜像 + 并发竞速）已发布到 npm 并上线；GitHub main 已推送 0.1.1 提交与 workflow（不创建 `v0.1.1` tag，避免重复发布已存在的版本）。
-- 长期凭据（都在 `~/.dsh/secrets/`，不在仓库内，可用环境变量覆盖）：
-  - `github-push.token`：GitHub OAuth 推送令牌（仅 public_repo 权限，可随时在 GitHub Settings → Applications 撤销），`GITHUB_TOKEN` 可覆盖。
-  - `npm-publish.token`：仅限 `dsh-plugin-changelog` 的 npm granular access token（含 bypass 2FA；有效期至 2027-01-06；npm 公告 2027-01 起限制 bypass-2FA 令牌，之后需改用 Trusted Publishing 或重新生成令牌）。`NPM_TOKEN` 可覆盖。
-  - `npm-recovery-codes.txt`：npm 账号的恢复码（用户提供，妥善保管，不要提交）。
-- 发版步骤（之后不再需要 GitHub/npm 交互授权）：
-  1. 修改代码与 `CHANGELOG.md`，更新 `package.json` 的 `version`；
-  2. 提交所有改动；
-  3. 运行 `node scripts/release.mjs`（本机可用 `$HOME/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/node/bin/node.exe scripts/release.mjs`）：推送 main 与 `vX.Y.Z` tag，用 `~/.dsh/tools/npm-cli` + 保存的 npm 令牌发布，然后等待 npm 上线。
-- Trusted Publishing（`workflow_dispatch` 版本 workflow 已保留）：该方案不需要 npm 令牌，但配置它需要 npm 账号支持安全密钥/手机通行密钥验证；本机电脑无法完成该验证，因此暂未启用。以后有可用设备时：npm 包设置 → Trusted Publisher 添加 GitHub Actions（owner `wangsbo`、repo `dsh-plugin-changelog`、workflow `release.yml`、Allow npm publish），再把 `.github/workflows/release.yml` 的触发改为 `push: tags: ['v*']` 即可。
+- `dsh-plugin-changelog@0.1.1` 已发布到 npm 并上线；GitHub main 已同步 0.1.1 代码（未包含自动发布 workflow，因为 npm Trusted Publishing 尚未配置成功）。
+- 本机不再保存任何 npm / GitHub 访问令牌；仓库也不再包含基于令牌的发布脚本或 workflow。
+- 以后无令牌发版的唯一方式：npm Trusted Publishing（GitHub Actions OIDC）。前置步骤：在 npm 账号上完成一次受支持的安全密钥 / 手机通行密钥验证，并在包设置 → Trusted Publisher 添加 GitHub Actions（owner `wangsbo`、repo `dsh-plugin-changelog`、workflow 文件名如 `release.yml`、Allow npm publish），再推送对应的 `.github/workflows/release.yml`（tag 触发、权限 `id-token: write`、不设 `registry-url`）。
+- 当前阻塞：npm 账号已启用安全密钥 2FA，但这台电脑无法完成安全密钥/通行密钥验证；待有可用设备（支持通行密钥的手机或硬件安全密钥）时再配置 Trusted Publishing。
