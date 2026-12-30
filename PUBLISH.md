@@ -2,14 +2,21 @@
 
 本文件记录发布到 npm 与各 DSH 插件市场的步骤，不随 npm 包发布。
 
-## 当前状态（2026-12-30）
+## 发布结果（2026-12-30）
+
+- GitHub 仓库：<https://github.com/wangsbo/dsh-plugin-changelog>（GitHub 用户名已从 `wang719889578` 改为 `wangsbo`；topics：`dsh-plugin`、`deepseek-harness`、`dsh`、`changelog`、`plugin-manager`）。
+- npm：`dsh-plugin-changelog@0.1.0` — <https://www.npmjs.com/package/dsh-plugin-changelog>（13 个文件，148.5 kB；maintainer `wangsibo`；repository 指向 `wangsbo/dsh-plugin-changelog`）。
+- dsh.so：检查器全部通过（解析仓库、拉取文件、格式校验、`plugin.schema.json`、安全扫描无阻断级发现），已点「提交到 dsh.so」并显示「✓ 提交成功」，进入待审队列。
+- dshopen.org：已提交收录申请 Issue #1428 — <https://github.com/polang233/dsh-plugin-index/issues/1428>。
+- 本地校验：`dsh-standards@1.7.0` ENTRY 静态检查 blocking 0 / hygiene 0（DSH-ENTRY recognized）；DeepSeek Harness 0.4.0-rc.2 Windows 桌面版实机页面验证通过。
+- 发布后已清理临时凭据：npm 发布的 granular access token 已通过 registry API 撤销（token 列表为空）；GitHub device-flow token、npm 登录会话 token 与临时配置文件已从本机删除。
+
+## 历史记录：发布前状态（2026-12-30）
 
 - 包名 `dsh-plugin-changelog@0.1.0`，npm 上可用（检查时返回 404）。
 - 本地已重新安装并启用（`link:` 指向本目录）；`pnpm pack` 内容已核对；`dsh-standards@1.7.0 --scope entry --entry-claim static --no-exec --host-version 0.4.0-rc.2`：blocking 0、hygiene 0、DSH-ENTRY recognized。
-- 仓库地址暂按 `https://github.com/wangsbo/dsh-plugin-changelog` 填写（`wangsbo` 来自本机 git 配置）；如 GitHub 用户名不同，改 `package.json` 的 `homepage` / `repository` / `bugs` 三处。
-- npm 与 GitHub 当前都未登录（本机没有 npm token、git credential helper 与 gh）。
-
-## 1. GitHub 建仓库并推送
+- 发布前 npm 与 GitHub 均未登录（本机没有 npm token、git credential helper 与 gh）。
+## 步骤记录（已执行）：1. GitHub 建仓库并推送
 
 在 GitHub 新建公开空仓库 `dsh-plugin-changelog`（不要勾选 README），然后：
 
@@ -23,7 +30,7 @@ git push -u origin main
 - `dsh-plugin` topic 会被 dsh.so 等目录自动抓取。
 - 仓库里同时包含 `package.json` 的 `dsh` 字段、README 安装说明、MIT LICENSE，满足 dsh.so 的兼容信号。
 
-## 2. 登录 npm 并发布
+## 步骤记录（已执行）：2. 登录 npm 并发布
 
 本机没有全局 npm，使用 DSH 自带运行时里的 node 与 pnpm（Git Bash）：
 
