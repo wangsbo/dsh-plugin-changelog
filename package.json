@@ -1,0 +1,78 @@
+{
+  "name": "dsh-plugin-changelog",
+  "version": "0.1.0",
+  "description": "See what changed in installed DeepSeek Harness plugins: a changelog section and hover menu on each plugin's detail page, reading local/npm changelogs, repository changelogs and GitHub Releases.",
+  "type": "module",
+  "license": "MIT",
+  "author": "wangsibo",
+  "homepage": "https://github.com/wangsibo/dsh-plugin-changelog#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wangsibo/dsh-plugin-changelog.git"
+  },
+  "bugs": {
+    "url": "https://github.com/wangsibo/dsh-plugin-changelog/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "cordis",
+    "changelog",
+    "release-notes",
+    "plugin-manager",
+    "update-notes"
+  ],
+  "engines": {
+    "node": ">=20",
+    "dsh": "^0.4.0-rc.2"
+  },
+  "main": "index.js",
+  "icon": "icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "README.en.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "docs/screenshots"
+  ],
+  "scripts": {
+    "check": "node --check index.js && node --check client.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-plugin-manager"
+      ]
+    },
+    "capabilities": [
+      "fs:read",
+      "network:egress",
+      "network:ingress"
+    ],
+    "labels": [
+      "remote-access"
+    ]
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
+}

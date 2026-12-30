@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-plugin-changelog
+      name: 'dsh-plugin-changelog'

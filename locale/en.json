@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Plugin changelog",
+    "description": "See what changed in a plugin from its detail page: a changelog section at the bottom and a hover menu in the header. Notes are read from the package's CHANGELOG, npm package files, the repository CHANGELOG and GitHub Releases; when an update exists it shows the changes from the installed version to the latest one. A repository link appears when no notes are found."
+  }
+}
