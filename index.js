@@ -5,10 +5,13 @@
  * half only renders the JSON this route returns; every network read happens
  * here through the Host's fetch, which the profile's network proxy wraps.
  *
- * Sources, in order: a changelog shipped inside the installed package, the
- * changelog inside the target npm version's package files, the repository's
- * CHANGELOG on raw.githubusercontent.com, and GitHub Releases. Nothing is
- * written, installed or cached on disk.
+ * Sources: a changelog shipped inside the installed package, the changelog
+ * inside the target npm version's package files, the repository's CHANGELOG
+ * (jsDelivr GitHub hosts, GitHub raw mirrors, raw.githubusercontent.com), and
+ * GitHub Releases (mirrors, then api.github.com). Remote lookups race several
+ * candidate sources in parallel; the first success is returned while the
+ * others keep running and only record their timing. Nothing is written,
+ * installed or cached on disk.
  */
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -386,22 +389,32 @@ const JSDELIVR_ORIGINS = [
 ]
 
 /**
- * Per-source health learned from real requests: the most recently successful
- * source is tried first, and one that just failed goes on an exponential
- * cooldown (30 s doubling up to 10 min) so later calls stop waiting on it.
+ * Per-source stats from real requests: successes record an EWMA latency (ms)
+ * so the fastest sources are preferred next time; failures enter an
+ * exponential cooldown (30 s doubling up to 10 min) and are skipped while
+ * any healthy source exists.
  */
 const sourceHealth = new Map()
+const RACE_WIDTH = 4
+const ABSENCE_GRACE_MS = 300
 
-function settleSource(key, ok) {
+function isCooling(key) {
+  const state = sourceHealth.get(key)
+  return !!state && state.cooldownUntil > Date.now()
+}
+
+function settleSource(key, ok, ms) {
   let state = sourceHealth.get(key)
   if (!state) {
-    state = { lastOk: 0, fails: 0, cooldownUntil: 0 }
+    state = { latency: 0, fails: 0, cooldownUntil: 0 }
     sourceHealth.set(key, state)
   }
   if (ok) {
-    state.lastOk = Date.now()
     state.fails = 0
     state.cooldownUntil = 0
+    if (typeof ms === 'number' && ms >= 0) {
+      state.latency = state.latency > 0 ? Math.round(state.latency * 0.6 + ms * 0.4) : ms
+    }
     return
   }
   state.fails += 1
@@ -416,9 +429,9 @@ function rankSources(candidates) {
       const coolingA = a.state && a.state.cooldownUntil > now ? 1 : 0
       const coolingB = b.state && b.state.cooldownUntil > now ? 1 : 0
       if (coolingA !== coolingB) return coolingA - coolingB
-      const lastA = a.state ? a.state.lastOk : 0
-      const lastB = b.state ? b.state.lastOk : 0
-      if (lastA !== lastB) return lastB - lastA
+      const latA = a.state && a.state.latency > 0 ? a.state.latency : Infinity
+      const latB = b.state && b.state.latency > 0 ? b.state.latency : Infinity
+      if (latA !== latB) return latA - latB
       return a.index - b.index
     })
     .map(entry => entry.candidate)
@@ -426,6 +439,107 @@ function rankSources(candidates) {
 
 function remainingMs(deadline, cap) {
   return Math.max(1200, Math.min(cap, deadline - Date.now()))
+}
+
+/** Pick up to `width` candidates, taking one per provider group before filling by rank. */
+function pickRaceBatch(candidates, width) {
+  const ordered = rankSources(candidates)
+  const chosen = []
+  const groups = new Set()
+  for (const candidate of ordered) {
+    if (chosen.length >= width) break
+    if (candidate.group && !groups.has(candidate.group)) {
+      groups.add(candidate.group)
+      chosen.push(candidate)
+    }
+  }
+  for (const candidate of ordered) {
+    if (chosen.length >= width) break
+    if (!chosen.includes(candidate)) chosen.push(candidate)
+  }
+  return { chosen, rest: ordered.filter(candidate => !chosen.includes(candidate)) }
+}
+
+/**
+ * Race one batch. The first success settles the answer; requests still in
+ * flight keep running and record their own latency (or failure) when they end.
+ * A 404 only ends the race after a short grace for a slower success to arrive.
+ */
+function raceBatch(batch, attempt, classify, deadline) {
+  return new Promise((resolve) => {
+    let pending = batch.length
+    let settled = false
+    let winner = null
+    let missingSeen = false
+    let graceTimer = null
+    const finish = (outcome) => {
+      if (settled) return
+      settled = true
+      if (graceTimer !== null) clearTimeout(graceTimer)
+      resolve(outcome)
+    }
+    for (const candidate of batch) {
+      const started = Date.now()
+      attempt(candidate, remainingMs(deadline, 6000)).then((fetched) => {
+        const ms = Date.now() - started
+        const kind = classify(fetched, candidate)
+        if (kind === 'found') {
+          settleSource(candidate.key, true, ms)
+          if (winner === null) {
+            winner = { candidate, fetched, ms }
+            finish({ winner })
+          }
+        } else if (kind === 'missing') {
+          settleSource(candidate.key, true, ms)
+          missingSeen = true
+          if (graceTimer === null) {
+            graceTimer = setTimeout(() => {
+              if (winner === null) finish({ winner: null, missing: true })
+              else finish({ winner })
+            }, ABSENCE_GRACE_MS)
+          }
+        } else {
+          settleSource(candidate.key, false, ms)
+        }
+      }).catch(() => {
+        settleSource(candidate.key, false, Date.now() - started)
+      }).finally(() => {
+        pending -= 1
+        if (pending === 0 && !settled) finish(winner === null ? { winner: null, missing: missingSeen } : { winner })
+      })
+    }
+  })
+}
+
+/**
+ * Race healthy sources first, then cooled-down ones only as a last resort.
+ * Returns the first successful answer, or null when every source missed or failed.
+ */
+async function raceSources(candidates, attempt, classify, deadline, width = RACE_WIDTH) {
+  const pools = [candidates.filter(candidate => !isCooling(candidate.key)), candidates.filter(candidate => isCooling(candidate.key))]
+  for (const pool of pools) {
+    let remaining = pool
+    while (remaining.length > 0 && Date.now() < deadline) {
+      const { chosen } = pickRaceBatch(remaining, width)
+      const outcome = await raceBatch(chosen, attempt, classify, deadline)
+      if (outcome.winner) return outcome.winner
+      if (outcome.missing) return null
+      remaining = remaining.filter(candidate => !chosen.includes(candidate))
+    }
+  }
+  return null
+}
+
+function classifyFile(fetched) {
+  if (fetched.status === 404) return 'missing'
+  if (fetched.ok && fetched.text && fetched.text.trim().length > 0) return 'found'
+  return 'failed'
+}
+
+function classifyReleases(fetched, candidate) {
+  if (fetched.ok && Array.isArray(fetched.data)) return 'found'
+  if (candidate.group === 'direct' && fetched.status === 404) return 'missing'
+  return 'failed'
 }
 
 /** The shorter list remote probes try: the language variants worth asking for, then the usual root files. */
@@ -453,10 +567,11 @@ function npmFileCandidates(packageName, version, rel) {
   return [
     ...JSDELIVR_ORIGINS.map(host => ({
       key: host.key + '-npm',
+      group: 'jsdelivr',
       url: host.origin + '/npm/' + packageName + '@' + version + '/' + rel,
     })),
-    { key: 'unpkg', url: 'https://unpkg.com/' + packageName + '@' + version + '/' + rel },
-    { key: 'npmmirror', url: 'https://registry.npmmirror.com/' + packageName + '/' + version + '/files/' + rel },
+    { key: 'unpkg', group: 'unpkg', url: 'https://unpkg.com/' + packageName + '@' + version + '/' + rel },
+    { key: 'npmmirror', group: 'npmmirror', url: 'https://registry.npmmirror.com/' + packageName + '/' + version + '/files/' + rel },
   ]
 }
 
@@ -465,27 +580,23 @@ async function fetchNpmDoc(packageName, version, lang) {
   const deadline = Date.now() + 12000
   for (const rel of networkChangelogNames(lang)) {
     if (Date.now() >= deadline) break
-    // A 404 from any CDN means the package has no such file; a network failure moves to the next CDN.
-    for (const candidate of rankSources(npmFileCandidates(packageName, version, rel))) {
-      if (Date.now() >= deadline) break
-      const fetched = await fetchText(candidate.url, remainingMs(deadline, 4500), MAX_FILE_BYTES)
-      if (fetched.status === 404) { settleSource(candidate.key, true); break }
-      if (!fetched.ok) { settleSource(candidate.key, false); continue }
-      settleSource(candidate.key, true)
-      if (!fetched.text || fetched.text.trim().length === 0) break
-      const entries = parseChangelog(fetched.text)
-      if (entries.length > 0) return { entries, source: 'npm', url: pageUrl }
-      break
-    }
+    const winner = await raceSources(
+      npmFileCandidates(packageName, version, rel),
+      (candidate, timeoutMs) => fetchText(candidate.url, timeoutMs, MAX_FILE_BYTES),
+      classifyFile,
+      deadline,
+    )
+    if (!winner) continue
+    const entries = parseChangelog(winner.fetched.text)
+    if (entries.length > 0) return { entries, source: 'npm', url: pageUrl }
   }
   return null
 }
 
 /**
- * Read a changelog committed to the repository through the ranked sources:
- * the three jsDelivr edge hosts, then the GitHub raw mirrors, then GitHub's
- * own raw host. A 404 is a real answer (the file is absent); only a network
- * or server failure settles the source as unhealthy and moves on.
+ * Read a changelog committed to the repository. For each file the jsDelivr
+ * edge hosts, the GitHub raw mirrors and GitHub's own raw host race in
+ * parallel: the first success wins and the rest just record their timing.
  */
 async function fetchRepoDoc(repo, lang) {
   if (!repo) return null
@@ -499,22 +610,21 @@ async function fetchRepoDoc(repo, lang) {
       const candidates = [
         ...JSDELIVR_ORIGINS.map(host => ({
           key: host.key + '-gh',
+          group: 'jsdelivr',
           url: host.origin + '/gh/' + repo.slug + '@' + branch + '/' + rel,
         })),
-        ...GITHUB_MIRRORS.map(mirror => ({ key: mirror.key + '-raw', url: mirror.prefix + rawUrl })),
-        { key: 'github-raw', url: rawUrl },
+        ...GITHUB_MIRRORS.map(mirror => ({ key: mirror.key + '-raw', group: 'mirror', url: mirror.prefix + rawUrl })),
+        { key: 'github-raw', group: 'direct', url: rawUrl },
       ]
-      for (const candidate of rankSources(candidates)) {
-        if (Date.now() >= deadline) return null
-        const fetched = await fetchText(candidate.url, remainingMs(deadline, 5000), MAX_FILE_BYTES)
-        if (fetched.status === 404) { settleSource(candidate.key, true); break }
-        if (!fetched.ok) { settleSource(candidate.key, false); continue }
-        settleSource(candidate.key, true)
-        if (!fetched.text || fetched.text.trim().length === 0) break
-        const entries = parseChangelog(fetched.text)
-        if (entries.length > 0) return { entries, source: 'repo', url: blobUrl }
-        break
-      }
+      const winner = await raceSources(
+        candidates,
+        (candidate, timeoutMs) => fetchText(candidate.url, timeoutMs, MAX_FILE_BYTES),
+        classifyFile,
+        deadline,
+      )
+      if (!winner) continue
+      const entries = parseChangelog(winner.fetched.text)
+      if (entries.length > 0) return { entries, source: 'repo', url: blobUrl }
     }
   }
   return null
@@ -523,28 +633,18 @@ async function fetchRepoDoc(repo, lang) {
 async function fetchReleases(repo) {
   if (!repo) return []
   const target = GITHUB_API + 'repos/' + repo.slug + '/releases?per_page=100'
-  // Mirrors first: they answer quickly where api.github.com is unreachable;
-  // GitHub's own endpoint stays as the last candidate and ranks up after a success.
   const candidates = [
-    ...GITHUB_MIRRORS.map(mirror => ({ key: mirror.key + '-api', url: mirror.prefix + target })),
-    { key: 'github-api', url: target },
+    ...GITHUB_MIRRORS.map(mirror => ({ key: mirror.key + '-api', group: 'mirror', url: mirror.prefix + target })),
+    { key: 'github-api', group: 'direct', url: target },
   ]
   const deadline = Date.now() + 12000
-  for (const candidate of rankSources(candidates)) {
-    if (Date.now() >= deadline) break
-    const fetched = await fetchJson(candidate.url, remainingMs(deadline, 9000), 6 * 1024 * 1024)
-    if (fetched.ok && Array.isArray(fetched.data)) {
-      settleSource(candidate.key, true)
-      return fetched.data
-    }
-    // Only GitHub's own API answers 404 for a missing repository; a mirror's 404 is not trusted.
-    if (candidate.key === 'github-api' && fetched.status === 404) {
-      settleSource(candidate.key, true)
-      return []
-    }
-    settleSource(candidate.key, false)
-  }
-  return []
+  const winner = await raceSources(
+    candidates,
+    (candidate, timeoutMs) => fetchJson(candidate.url, timeoutMs, 6 * 1024 * 1024),
+    classifyReleases,
+    deadline,
+  )
+  return winner && Array.isArray(winner.fetched.data) ? winner.fetched.data : []
 }
 
 function releaseEntries(releases, lang) {

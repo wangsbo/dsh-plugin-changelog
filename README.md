@@ -49,7 +49,7 @@ dsh plugin --profile web add dsh-plugin-changelog
 ## 权限与数据
 
 - 声明能力：`fs:read`（读取已安装包目录与 profile 的 `.npmrc`）、`network:egress`（读取 npm registry / CDN / GitHub）、`network:ingress`（提供同源 `/api/dsh-plugin-changelog/notes` 路由）。
-- 只读取公开信息：已安装包目录中的 changelog 文件、npm registry / npm 文件 CDN（jsDelivr 三节点、unpkg、npmmirror）、GitHub raw / jsDelivr GitHub 与 GitHub Releases API。GitHub 请求在多个公共镜像间自动回退：仓库 CHANGELOG 尝试 jsDelivr（cdn / fastly / gcore GitHub）、`gh-proxy.com`、`ghproxy.net`、`gh.ddlc.top` 与 `raw.githubusercontent.com`；Releases API 尝试 `gh-proxy.com`、`ghproxy.net`、`gh.ddlc.top` 与 `api.github.com`。镜像健康度按真实请求结果学习（最近成功者优先，失败者 30 秒起指数冷却至最多 10 分钟），不依赖某一个镜像；没有后台主动探测。
+- 只读取公开信息：已安装包目录中的 changelog 文件、npm registry / npm 文件 CDN（jsDelivr 三节点、unpkg、npmmirror）、GitHub raw / jsDelivr GitHub 与 GitHub Releases API。GitHub 请求在多个公共镜像间自动回退：仓库 CHANGELOG 尝试 jsDelivr（cdn / fastly / gcore GitHub）、`gh-proxy.com`、`ghproxy.net`、`gh.ddlc.top` 与 `raw.githubusercontent.com`；Releases API 尝试 `gh-proxy.com`、`ghproxy.net`、`gh.ddlc.top` 与 `api.github.com`。多个源会并发竞速：同一文件 / API 同时向多个镜像发起请求，最先成功的结果直接展示，其余请求继续在后台完成并记录耗时；成功按 EWMA 耗时择优，失败源 30 秒起指数冷却至最多 10 分钟。没有独立的后台主动探测。
 - 不会读取或发送任何令牌、Cookie 或配置中的密钥；不会修改插件、不会触发安装或更新。
 - 路由要求已认证的同源请求；Host 内存缓存 10 分钟，重新打开同一插件详情页不会重复请求。
 - 本插件展示的是插件**各版本的更新说明（changelog）**，不是插件安装/升级过程的 pnpm 操作日志（那些日志仍保存在 `~/.dsh/profiles/<profile>/.plugin-manager/logs/operation-*/pnpm.log`）。

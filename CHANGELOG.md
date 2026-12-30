@@ -6,7 +6,9 @@
 
 - GitHub 多镜像与自动健康检测：仓库 `CHANGELOG.md` 在 jsDelivr 三个边缘节点（cdn / fastly / gcore）、`gh-proxy.com`、`ghproxy.net`、`gh.ddlc.top` 与 `raw.githubusercontent.com` 之间回退；GitHub Releases API 在 `gh-proxy.com`、`ghproxy.net`、`gh.ddlc.top` 与 `api.github.com` 之间回退。
 - npm 包内文件同样在 jsDelivr 三节点、`unpkg.com`、`registry.npmmirror.com` 之间回退；npm registry 元数据保留已配置源、npmjs、npmmirror 的顺序。
-- 镜像健康度按真实请求结果学习：最近成功的源优先；网络错误、超时、403/429、5xx 会记为失败并进入指数冷却（30 秒起，最长 10 分钟），之后的请求不再先等它；成功后立即恢复。
+- 多个源并发竞速：同一文件 / API 同时向多个镜像（按来源分组各取一个 + 按实测耗时补齐，最多 4 个）发起请求，最先成功的结果立即返回并显示；其余仍在进行的请求继续在后台完成，只记录耗时。
+- 镜像健康度按真实请求结果学习：成功记录 EWMA 耗时（下次优先选用更快的源）；网络错误、超时、403/429、5xx 记为失败并进入指数冷却（30 秒起，最长 10 分钟），健康源存在时不再请求冷却中的源；成功后立即恢复。
+- 文件类请求的 404 只等待 300ms 宽限期（给较慢的成功响应留机会），随后判定不存在并尝试下一个候选文件名，不等慢源。
 - 每次 Changelog / Release 解析有 12–14 秒总时限，单个请求超时 1.2–9 秒；超时后返回已有结果或空，不会拖住详情页。
 
 ### 修复
