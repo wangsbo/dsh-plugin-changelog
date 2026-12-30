@@ -6,7 +6,7 @@
 
 - 包名 `dsh-plugin-changelog@0.1.0`，npm 上可用（检查时返回 404）。
 - 本地已重新安装并启用（`link:` 指向本目录）；`pnpm pack` 内容已核对；`dsh-standards@1.7.0 --scope entry --entry-claim static --no-exec --host-version 0.4.0-rc.2`：blocking 0、hygiene 0、DSH-ENTRY recognized。
-- 仓库地址暂按 `https://github.com/wang719889578/dsh-plugin-changelog` 填写（`wang719889578` 来自本机 git 配置）；如 GitHub 用户名不同，改 `package.json` 的 `homepage` / `repository` / `bugs` 三处。
+- 仓库地址暂按 `https://github.com/wangsbo/dsh-plugin-changelog` 填写（`wangsbo` 来自本机 git 配置）；如 GitHub 用户名不同，改 `package.json` 的 `homepage` / `repository` / `bugs` 三处。
 - npm 与 GitHub 当前都未登录（本机没有 npm token、git credential helper 与 gh）。
 
 ## 1. GitHub 建仓库并推送
@@ -15,7 +15,7 @@
 
 ```sh
 cd "$HOME/Documents/deepseek-harness/default-workspace/dsh-plugin-changelog"
-git remote add origin https://github.com/wang719889578/dsh-plugin-changelog.git
+git remote add origin https://github.com/wangsbo/dsh-plugin-changelog.git
 git push -u origin main
 ```
 
@@ -47,7 +47,7 @@ node "$PNPM" view dsh-plugin-changelog version
 ## 3. 提交到 dsh.so（DSH.so 插件市场 / dsh-market-next 数据源）
 
 1. 打开 <https://www.dsh.so/submit/>（中文：<https://www.dsh.so/zh/submit/>）。
-2. 粘贴 `dsh-plugin-changelog` 或 `https://github.com/wang719889578/dsh-plugin-changelog`，点「开始检查」。
+2. 粘贴 `dsh-plugin-changelog` 或 `https://github.com/wangsbo/dsh-plugin-changelog`，点「开始检查」。
 3. 检查器会拉取已发布 tarball，校验格式、做安全扫描，并生成条目；通过后点「提交到 dsh.so」。
 4. 条目以 Declared 兼容性收录；等 dsh.so 在 0.4.0-rc.2 实测通过后才可能变成 Verified。
 
@@ -65,7 +65,7 @@ node "$PNPM" view dsh-plugin-changelog version
 需要的信息：
 
 - 插件名：`dsh-plugin-changelog`（插件更新日志）
-- 仓库：`https://github.com/wang719889578/dsh-plugin-changelog`
+- 仓库：`https://github.com/wangsbo/dsh-plugin-changelog`
 - npm：`https://www.npmjs.com/package/dsh-plugin-changelog`
 - 许可证：MIT
 - 图标：仓库 `icon.svg`
