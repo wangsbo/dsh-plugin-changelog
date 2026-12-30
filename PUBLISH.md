@@ -1,4 +1,4 @@
-# 发布与收录清单（dsh-plugin-changelog 0.1.0）
+# 发布与收录清单（dsh-plugin-changelog）
 
 本文件记录发布到 npm 与各 DSH 插件市场的步骤，不随 npm 包发布。
 

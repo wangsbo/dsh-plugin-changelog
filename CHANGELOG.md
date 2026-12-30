@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.1] - 2026-12-30
+
+### 新增
+
+- GitHub 多镜像与自动健康检测：仓库 `CHANGELOG.md` 在 jsDelivr 三个边缘节点（cdn / fastly / gcore）、`gh-proxy.com`、`ghproxy.net`、`gh.ddlc.top` 与 `raw.githubusercontent.com` 之间回退；GitHub Releases API 在 `gh-proxy.com`、`ghproxy.net`、`gh.ddlc.top` 与 `api.github.com` 之间回退。
+- npm 包内文件同样在 jsDelivr 三节点、`unpkg.com`、`registry.npmmirror.com` 之间回退；npm registry 元数据保留已配置源、npmjs、npmmirror 的顺序。
+- 镜像健康度按真实请求结果学习：最近成功的源优先；网络错误、超时、403/429、5xx 会记为失败并进入指数冷却（30 秒起，最长 10 分钟），之后的请求不再先等它；成功后立即恢复。
+- 每次 Changelog / Release 解析有 12–14 秒总时限，单个请求超时 1.2–9 秒；超时后返回已有结果或空，不会拖住详情页。
+
+### 修复
+
+- 之前仓库 CHANGELOG 只在 jsDelivr 网络失败时才尝试 gh-proxy.com，缺少其他公共镜像与 jsDelivr 备用节点；现在任一源不可用都会自动换下一个。
+
 ## [0.1.0] - 2026-12-30
 
 ### 新增

@@ -364,6 +364,70 @@ function changelogNames(lang) {
   return lang === 'zh' ? [...zh, ...common, ...en] : [...en, ...common, ...zh]
 }
 
+// ---------------------------------------------------------------------------
+// GitHub mirrors and source health
+// ---------------------------------------------------------------------------
+
+const GITHUB_RAW = 'https://raw.githubusercontent.com/'
+const GITHUB_API = 'https://api.github.com/'
+
+// Raw and API have separate keys: a mirror can answer one and refuse the other.
+const GITHUB_MIRRORS = [
+  { key: 'gh-proxy', prefix: 'https://gh-proxy.com/' },
+  { key: 'ghproxy.net', prefix: 'https://ghproxy.net/' },
+  { key: 'gh.ddlc.top', prefix: 'https://gh.ddlc.top/' },
+]
+
+// jsDelivr edge hosts serve the same npm and GitHub content.
+const JSDELIVR_ORIGINS = [
+  { key: 'jsdelivr', origin: 'https://cdn.jsdelivr.net' },
+  { key: 'fastly-jsdelivr', origin: 'https://fastly.jsdelivr.net' },
+  { key: 'gcore-jsdelivr', origin: 'https://gcore.jsdelivr.net' },
+]
+
+/**
+ * Per-source health learned from real requests: the most recently successful
+ * source is tried first, and one that just failed goes on an exponential
+ * cooldown (30 s doubling up to 10 min) so later calls stop waiting on it.
+ */
+const sourceHealth = new Map()
+
+function settleSource(key, ok) {
+  let state = sourceHealth.get(key)
+  if (!state) {
+    state = { lastOk: 0, fails: 0, cooldownUntil: 0 }
+    sourceHealth.set(key, state)
+  }
+  if (ok) {
+    state.lastOk = Date.now()
+    state.fails = 0
+    state.cooldownUntil = 0
+    return
+  }
+  state.fails += 1
+  state.cooldownUntil = Date.now() + Math.min(10 * 60 * 1000, 30 * 1000 * 2 ** Math.min(state.fails, 5))
+}
+
+function rankSources(candidates) {
+  const now = Date.now()
+  return candidates
+    .map((candidate, index) => ({ candidate, index, state: sourceHealth.get(candidate.key) }))
+    .sort((a, b) => {
+      const coolingA = a.state && a.state.cooldownUntil > now ? 1 : 0
+      const coolingB = b.state && b.state.cooldownUntil > now ? 1 : 0
+      if (coolingA !== coolingB) return coolingA - coolingB
+      const lastA = a.state ? a.state.lastOk : 0
+      const lastB = b.state ? b.state.lastOk : 0
+      if (lastA !== lastB) return lastB - lastA
+      return a.index - b.index
+    })
+    .map(entry => entry.candidate)
+}
+
+function remainingMs(deadline, cap) {
+  return Math.max(1200, Math.min(cap, deadline - Date.now()))
+}
+
 /** The shorter list remote probes try: the language variants worth asking for, then the usual root files. */
 function networkChangelogNames(lang) {
   return lang === 'zh'
@@ -385,24 +449,29 @@ async function readLocalDoc(dir, lang) {
 }
 
 
-function npmFileUrls(packageName, version, rel) {
+function npmFileCandidates(packageName, version, rel) {
   return [
-    'https://cdn.jsdelivr.net/npm/' + packageName + '@' + version + '/' + rel,
-    'https://unpkg.com/' + packageName + '@' + version + '/' + rel,
-    'https://registry.npmmirror.com/' + packageName + '/' + version + '/files/' + rel,
+    ...JSDELIVR_ORIGINS.map(host => ({
+      key: host.key + '-npm',
+      url: host.origin + '/npm/' + packageName + '@' + version + '/' + rel,
+    })),
+    { key: 'unpkg', url: 'https://unpkg.com/' + packageName + '@' + version + '/' + rel },
+    { key: 'npmmirror', url: 'https://registry.npmmirror.com/' + packageName + '/' + version + '/files/' + rel },
   ]
 }
 
 async function fetchNpmDoc(packageName, version, lang) {
   const pageUrl = 'https://www.npmjs.com/package/' + packageName + '/v/' + version
-  // Probe common names on jsDelivr (404s are cheap); unpkg and npmmirror fill in on errors.
+  const deadline = Date.now() + 12000
   for (const rel of networkChangelogNames(lang)) {
-    for (const url of npmFileUrls(packageName, version, rel)) {
-      const fetched = await fetchText(url, 5000, MAX_FILE_BYTES)
-      if (!fetched.ok) {
-        if (fetched.status === 404) break
-        continue
-      }
+    if (Date.now() >= deadline) break
+    // A 404 from any CDN means the package has no such file; a network failure moves to the next CDN.
+    for (const candidate of rankSources(npmFileCandidates(packageName, version, rel))) {
+      if (Date.now() >= deadline) break
+      const fetched = await fetchText(candidate.url, remainingMs(deadline, 4500), MAX_FILE_BYTES)
+      if (fetched.status === 404) { settleSource(candidate.key, true); break }
+      if (!fetched.ok) { settleSource(candidate.key, false); continue }
+      settleSource(candidate.key, true)
       if (!fetched.text || fetched.text.trim().length === 0) break
       const entries = parseChangelog(fetched.text)
       if (entries.length > 0) return { entries, source: 'npm', url: pageUrl }
@@ -413,35 +482,35 @@ async function fetchNpmDoc(packageName, version, lang) {
 }
 
 /**
- * Read a changelog committed to the repository. jsDelivr's GitHub CDN answers
- * quickly through the corporate proxy where raw.githubusercontent.com is slow;
- * gh-proxy and then raw are the fallbacks when jsDelivr fails (not a plain 404).
+ * Read a changelog committed to the repository through the ranked sources:
+ * the three jsDelivr edge hosts, then the GitHub raw mirrors, then GitHub's
+ * own raw host. A 404 is a real answer (the file is absent); only a network
+ * or server failure settles the source as unhealthy and moves on.
  */
 async function fetchRepoDoc(repo, lang) {
   if (!repo) return null
   const names = networkChangelogNames(lang)
+  const deadline = Date.now() + 14000
   for (const branch of ['main', 'master']) {
     for (const rel of names) {
+      if (Date.now() >= deadline) return null
       const blobUrl = 'https://github.com/' + repo.slug + '/blob/' + branch + '/' + rel
-      const jsdelivr = 'https://cdn.jsdelivr.net/gh/' + repo.slug + '@' + branch + '/' + rel
-      let fetched = await fetchText(jsdelivr, 6000, MAX_FILE_BYTES)
-      if (fetched.ok) {
-        if (fetched.text && fetched.text.trim().length > 0) {
-          const entries = parseChangelog(fetched.text)
-          if (entries.length > 0) return { entries, source: 'repo', url: blobUrl }
-        }
-        continue
-      }
-      if (fetched.status === 404) continue
-      for (const url of [
-        'https://gh-proxy.com/https://raw.githubusercontent.com/' + repo.slug + '/' + branch + '/' + rel,
-        'https://raw.githubusercontent.com/' + repo.slug + '/' + branch + '/' + rel,
-      ]) {
-        fetched = await fetchText(url, 6000, MAX_FILE_BYTES)
-        if (!fetched.ok || !fetched.text || fetched.text.trim().length === 0) {
-          if (fetched.status === 404) break
-          continue
-        }
+      const rawUrl = GITHUB_RAW + repo.slug + '/' + branch + '/' + rel
+      const candidates = [
+        ...JSDELIVR_ORIGINS.map(host => ({
+          key: host.key + '-gh',
+          url: host.origin + '/gh/' + repo.slug + '@' + branch + '/' + rel,
+        })),
+        ...GITHUB_MIRRORS.map(mirror => ({ key: mirror.key + '-raw', url: mirror.prefix + rawUrl })),
+        { key: 'github-raw', url: rawUrl },
+      ]
+      for (const candidate of rankSources(candidates)) {
+        if (Date.now() >= deadline) return null
+        const fetched = await fetchText(candidate.url, remainingMs(deadline, 5000), MAX_FILE_BYTES)
+        if (fetched.status === 404) { settleSource(candidate.key, true); break }
+        if (!fetched.ok) { settleSource(candidate.key, false); continue }
+        settleSource(candidate.key, true)
+        if (!fetched.text || fetched.text.trim().length === 0) break
         const entries = parseChangelog(fetched.text)
         if (entries.length > 0) return { entries, source: 'repo', url: blobUrl }
         break
@@ -453,11 +522,27 @@ async function fetchRepoDoc(repo, lang) {
 
 async function fetchReleases(repo) {
   if (!repo) return []
-  const api = 'https://api.github.com/repos/' + repo.slug + '/releases?per_page=100'
-  for (const url of [api, 'https://gh-proxy.com/' + api]) {
-    const fetched = await fetchJson(url, 9000, 6 * 1024 * 1024)
-    if (fetched.ok && Array.isArray(fetched.data)) return fetched.data
-    if (fetched.status === 404) return []
+  const target = GITHUB_API + 'repos/' + repo.slug + '/releases?per_page=100'
+  // Mirrors first: they answer quickly where api.github.com is unreachable;
+  // GitHub's own endpoint stays as the last candidate and ranks up after a success.
+  const candidates = [
+    ...GITHUB_MIRRORS.map(mirror => ({ key: mirror.key + '-api', url: mirror.prefix + target })),
+    { key: 'github-api', url: target },
+  ]
+  const deadline = Date.now() + 12000
+  for (const candidate of rankSources(candidates)) {
+    if (Date.now() >= deadline) break
+    const fetched = await fetchJson(candidate.url, remainingMs(deadline, 9000), 6 * 1024 * 1024)
+    if (fetched.ok && Array.isArray(fetched.data)) {
+      settleSource(candidate.key, true)
+      return fetched.data
+    }
+    // Only GitHub's own API answers 404 for a missing repository; a mirror's 404 is not trusted.
+    if (candidate.key === 'github-api' && fetched.status === 404) {
+      settleSource(candidate.key, true)
+      return []
+    }
+    settleSource(candidate.key, false)
   }
   return []
 }

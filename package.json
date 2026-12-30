@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-changelog",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "See what changed in installed DeepSeek Harness plugins: a changelog section and hover menu on each plugin's detail page, reading local/npm changelogs, repository changelogs and GitHub Releases.",
   "type": "module",
   "license": "MIT",
