@@ -5,13 +5,13 @@
   "type": "module",
   "license": "MIT",
   "author": "wangsibo",
-  "homepage": "https://github.com/wangsibo/dsh-plugin-changelog#readme",
+  "homepage": "https://github.com/wang719889578/dsh-plugin-changelog#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/wangsibo/dsh-plugin-changelog.git"
+    "url": "git+https://github.com/wang719889578/dsh-plugin-changelog.git"
   },
   "bugs": {
-    "url": "https://github.com/wangsibo/dsh-plugin-changelog/issues"
+    "url": "https://github.com/wang719889578/dsh-plugin-changelog/issues"
   },
   "keywords": [
     "dsh",
