@@ -90,3 +90,11 @@ node "$PNPM" publish --access public --no-git-checks
 ## 6. 一键脚本（登录之后）
 
 登录完 npm 并建好 GitHub 仓库后，也可以直接让我代跑 push 与 publish。
+## 0.1.1 与自动发布流程（2026-12-30 进行中）
+
+- `dsh-plugin-changelog@0.1.1`（多镜像 + 并发竞速）已发布到 npm；GitHub main 上的 0.1.1 提交与发布 workflow 尚未推送（当时 GitHub 经代理不可达，待网络恢复后只推 main，不创建 `v0.1.1` tag，避免重复发布已存在的 0.1.1）。
+- 新增 `.github/workflows/release.yml`：推送 `v*` tag 时由 GitHub Actions 通过 npm Trusted Publishing (OIDC) 发布，不需要 npm token 或验证码。
+- 新增 `scripts/release.mjs`：检查工作区干净 → 创建并推送 `v<version>` tag 与 main → 轮询 npm 直到新版本可见。从下一次发布（例如 0.1.2）起使用。
+- 长期 GitHub 凭据：推送令牌保存到 `~/.dsh/secrets/github-push.token`（不在仓库内，可用 `GITHUB_TOKEN` 覆盖）。
+- npm 永久方案需要：npm 账号启用 2FA（npm 现已只支持安全密钥 / 通行密钥，TOTP 已下线；没有 Google 时可在 Chrome 对话框选「使用手机、平板电脑或安全密钥」用手机扫码，或用硬件安全密钥）+ 包设置 → Trusted Publisher → GitHub Actions（owner `wangsbo`、repo `dsh-plugin-changelog`、workflow `release.yml`，勾选 Allow npm publish）。
+- 在 Trusted Publishing 配好之前，临时兜底：`~/.dsh/secrets/npm-publish.token` 是仅限 `dsh-plugin-changelog` 的 granular access token（2027-01 前有效；npm 公告 2027-01 起撤销 bypass-2FA token）。不要把该文件或内容提交进仓库。
